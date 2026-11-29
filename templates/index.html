@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}数据与样例 · 小麦区试排序核查{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">区域试验汇总准备</p>
+    <h1>按同点亩产的多数胜负<br>核查品种顺序</h1>
+    <p class="lede">
+      上传同一年份的区试 CSV（试点、品种、亩产）。系统逐对比较所有品种的共同有效试点，
+      给出唯一排序、两种可能排序，或指出冲突环。
+    </p>
+  </div>
+  <div class="hero-card">
+    <h2>判定规则</h2>
+    <ol class="rules" id="rules">
+      <li>两品种至少要有 <strong>2 处共同的有效试点</strong>，才进入比较。</li>
+      <li>同一试点亩产高的一方得 <strong>1 票</strong>；亩产相同不投票。</li>
+      <li>得票多的一方排在前；票数持平则<strong>不定胜负</strong>，不约束顺序。</li>
+      <li>若全部胜负只允许一种顺序 → 给出该排序；多种 → 列出两种复核；成环 → 列出冲突环。</li>
+    </ol>
+  </div>
+</section>
+
+<div class="columns">
+  <section class="panel">
+    <h2>上传区试 CSV</h2>
+    <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" class="stack">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>
+        <span>CSV 文件</span>
+        <input type="file" name="file" accept=".csv,text/csv" required>
+      </label>
+      <label>
+        <span>数据名称（可选）</span>
+        <input type="text" name="name" maxlength="120" placeholder="例如 2024 年黄淮冬麦区试">
+      </label>
+      <label>
+        <span>年份（可选）</span>
+        <input type="text" name="year" inputmode="numeric" maxlength="4" placeholder="2024">
+      </label>
+      <label class="checkbox">
+        <input type="checkbox" name="replace" value="1">
+        <span>同名同年份时替换已有数据（默认保留并提示）</span>
+      </label>
+      <p class="hint">
+        必需列：试点、品种、亩产；可选列：年份。同一品种在同一试点只允许一行，
+        一份文件只能包含一个年份。文件编码支持 UTF-8 与 GB18030。
+      </p>
+      <button type="submit" class="primary">导入并核查</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>网页试用样例</h2>
+    <p class="hint">样例可直接载入，也可以下载后按自己的流程走一遍上传。</p>
+    <ul class="sample-list">
+      {% for filename, meta in samples.items() %}
+        <li>
+          <div>
+            <strong>{{ meta.title }}</strong>
+            <p>{{ meta.description }}</p>
+            <code>{{ filename }}</code>
+          </div>
+          <div class="sample-actions">
+            <form method="post" action="{{ url_for('sample_load', filename=filename) }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="primary small">载入试用</button>
+            </form>
+            <a class="ghost small" href="{{ url_for('sample_download', filename=filename) }}">下载 CSV</a>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>已保存的区试</h2>
+    <span class="muted">{{ datasets|length }} 份数据</span>
+  </div>
+  {% if datasets %}
+    <table class="data-table">
+      <thead>
+        <tr><th>数据</th><th>年份</th><th>行数</th><th>已作废试点</th><th>导入时间（UTC）</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for dataset in datasets %}
+          <tr>
+            <td><a href="{{ url_for('dataset_detail', dataset_id=dataset['id']) }}">{{ dataset['name'] }}</a></td>
+            <td>{{ dataset['year'] or '—' }}</td>
+            <td>{{ dataset['row_count'] }}</td>
+            <td>{{ dataset['invalidated_count'] }}</td>
+            <td class="mono">{{ dataset['created_at'] }}</td>
+            <td class="right">
+              <a class="ghost small" href="{{ url_for('dataset_detail', dataset_id=dataset['id']) }}">打开</a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">还没有导入数据。上传 CSV 或载入上面的样例开始核查。</p>
+  {% endif %}
+</section>
+{% endblock %}

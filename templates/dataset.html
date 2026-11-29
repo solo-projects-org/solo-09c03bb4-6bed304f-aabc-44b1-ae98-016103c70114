@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}{{ dataset.name }} · 排序核查{% endblock %}
+
+{% macro pair_sites(pair, winner) %}
+  <table class="mini-table">
+    <thead>
+      <tr><th>共同有效试点</th><th>{{ pair.a }}</th><th>{{ pair.b }}</th><th>得票</th></tr>
+    </thead>
+    <tbody>
+      {% for site in pair.common_sites %}
+        <tr{% if site.winner %} class="site-{{ site.winner }}"{% endif %}>
+          <td>{{ site.site }}</td>
+          <td class="num">{{ site.yield_a|yield }}</td>
+          <td class="num">{{ site.yield_b|yield }}</td>
+          <td>
+            {% if site.winner is none %}平{% elif site.winner == 'a' %}{{ pair.a }}{% else %}{{ pair.b }}{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      <tr class="total">
+        <td>合计（{{ pair.common_count }} 处）</td>
+        <td class="num">{{ pair.votes_a }}</td>
+        <td class="num">{{ pair.votes_b }}</td>
+        <td>{% if pair.outcome == 'tie' %}平票{% else %}{{ winner }} 胜{% endif %}</td>
+      </tr>
+    </tbody>
+  </table>
+{% endmacro %}
+
+{% block content %}
+<header class="detail-head">
+  <div>
+    <p class="eyebrow"><a href="{{ url_for('index') }}">← 返回数据列表</a></p>
+    <h1>{{ dataset.name }}</h1>
+    <p class="muted">
+      {% if dataset.year %}年份 {{ dataset.year }} · {% endif %}
+      {{ result.varieties|length }} 个品种 · {{ result.sites|length }} 个试点 ·
+      {{ result.active_sites|length }} 个有效试点 · 共 {{ dataset.row_count }} 行
+    </p>
+  </div>
+  <div class="status status-{{ result.status }}">
+    <span class="status-kicker">核查结论</span>
+    <strong>{{ result.status|status_label }}</strong>
+  </div>
+</header>
+
+{% if result.status == 'unique' %}
+  <section class="panel conclusion">
+    <h2>全部胜负只允许这一种顺序</h2>
+    <p class="hint">排序已满足当前全部已定胜负；票数持平与共同试点不足的对子不约束顺序。</p>
+    <ol class="ranking">
+      {% for variety in result.order %}
+        <li><span class="rank">{{ loop.index }}</span><span class="name">{{ variety }}</span></li>
+      {% endfor %}
+    </ol>
+  </section>
+{% elif result.status == 'multiple' %}
+  <section class="panel conclusion warn">
+    <h2>证据允许多种顺序，请试验员复核</h2>
+    <p class="hint">
+      下面两种顺序都满足目前全部已定胜负。差异来自未定胜负的对子，
+      可作废相关试点或补充数据后再看结论。
+    </p>
+    {% if not result.decided_pairs %}
+      <p class="hint warn-text">
+        当前没有任何一对品种分出胜负（共同有效试点不足 2 处或票数持平），
+        因此任何品种顺序都不与证据冲突；下面只是两种可能的排法，供核对记录。
+      </p>
+    {% endif %}
+    <div class="order-pair">
+      {% for order in result.orders %}
+        <div class="order-card">
+          <h3>顺序 {{ loop.index }}</h3>
+          <ol class="ranking compact">
+            {% for variety in order %}
+              <li><span class="rank">{{ loop.index }}</span><span class="name">{{ variety }}</span></li>
+            {% endfor %}
+          </ol>
+          <p class="ok">✓ 满足全部已定胜负（{{ result.decided_pairs|length }} 对）</p>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+{% else %}
+  <section class="panel conclusion danger">
+    <h2>胜负成环，无法给出排序</h2>
+    <p class="hint">
+      下列品种两两之间都存在已定胜负，但首尾相接形成矛盾。冲突环：
+      <strong>{{ result.cycle|join(' → ') }}</strong>
+    </p>
+    <div class="cycle-steps">
+      {% for step in result.cycle_steps %}
+        <article class="cycle-step">
+          <h3>{{ step.source }} <span class="arrow">胜</span> {{ step.target }}</h3>
+          <p class="muted">
+            在 {{ step.pair.common_count }} 处共同有效试点中以
+            {{ step.pair.votes_for(step.source) }}:{{ step.pair.votes_for(step.target) }} 胜出。
+          </p>
+          {{ pair_sites(step.pair, step.source) }}
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+<div class="columns">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>试点状态</h2>
+      <span class="muted">作废后立即重算胜负与结论</span>
+    </div>
+    <ul class="site-list">
+      {% for site in result.sites %}
+        {% set state = site_states.get(site) %}
+        {% set invalid = state and state['invalidated'] %}
+        <li class="{{ 'invalid' if invalid else '' }}">
+          <div>
+            <strong>{{ site }}</strong>
+            {% if invalid %}
+              <span class="tag tag-invalid">已作废</span>
+              <span class="muted small-text">
+                {% if state['invalidated_at'] %}{{ state['invalidated_at'] }} UTC{% endif %}
+              </span>
+            {% else %}
+              <span class="tag tag-active">有效</span>
+            {% endif %}
+          </div>
+          <form method="post" action="{{ url_for('update_site', dataset_id=dataset.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="site" value="{{ site }}">
+            {% if invalid %}
+              <button type="submit" name="action" value="restore" class="ghost small">恢复</button>
+            {% else %}
+              <button type="submit" name="action" value="invalidate" class="danger small">作废</button>
+            {% endif %}
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>胜负总览</h2>
+      <span class="muted">{{ result.decided_pairs|length }} 对已定 · {{ result.tie_pairs|length }} 对平票 · {{ result.insufficient_pairs|length }} 对不足</span>
+    </div>
+    {% if result.decided_pairs %}
+      <table class="data-table compact">
+        <thead><tr><th>胜方</th><th>负方</th><th>得票</th><th>共同有效试点</th></tr></thead>
+        <tbody>
+          {% for pair in result.decided_pairs %}
+            <tr>
+              <td><strong>{{ pair.winner }}</strong></td>
+              <td>{{ pair.loser }}</td>
+              <td class="num">{{ pair.votes_for(pair.winner) }}:{{ pair.votes_for(pair.loser) }}</td>
+              <td class="num">{{ pair.common_count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">目前没有已定胜负的对子。</p>
+    {% endif %}
+    {% if result.tie_pairs or result.insufficient_pairs %}
+      <details class="details">
+        <summary>查看未定胜负的对子</summary>
+        {% for pair in result.tie_pairs %}
+          <p class="undecided">
+            <strong>{{ pair.a }}</strong> vs <strong>{{ pair.b }}</strong>：
+            平票 {{ pair.votes_a }}:{{ pair.votes_b }}（{{ pair.common_count }} 处共同有效试点），不定胜负。
+          </p>
+        {% endfor %}
+        {% for pair in result.insufficient_pairs %}
+          <p class="undecided">
+            <strong>{{ pair.a }}</strong> vs <strong>{{ pair.b }}</strong>：
+            只有 {{ pair.common_count }} 处共同有效试点，少于 2 处，不比较。
+            {% if pair.common_sites %}
+              已有共同点：
+              {% for site in pair.common_sites %}{{ site.site }}{% if not loop.last %}、{% endif %}{% endfor %}。
+            {% endif %}
+          </p>
+        {% endfor %}
+      </details>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>逐对比较依据</h2>
+    <span class="muted">仅列出已定胜负的对子</span>
+  </div>
+  {% if result.decided_pairs %}
+    <div class="pair-grid">
+      {% for pair in result.decided_pairs %}
+        <details class="pair-card">
+          <summary>
+            <span>{{ pair.winner }} 胜 {{ pair.loser }}</span>
+            <span class="num">{{ pair.votes_for(pair.winner) }}:{{ pair.votes_for(pair.loser) }}</span>
+          </summary>
+          {{ pair_sites(pair, pair.winner) }}
+        </details>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty">没有可展开的已定胜负对子。</p>
+  {% endif %}
+</section>
+
+<section class="panel danger-zone">
+  <h2>删除这份区试</h2>
+  <form method="post" action="{{ url_for('delete_dataset', dataset_id=dataset.id) }}"
+        onsubmit="return confirm('确定删除这份区试及其试点状态？此操作不可撤销。');">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button type="submit" class="danger small">删除</button>
+  </form>
+</section>
+{% endblock %}

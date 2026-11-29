@@ -1,0 +1,15 @@
+services:
+  web:
+    build: .
+    image: wheat-trial-ordering:local
+    ports:
+      - "8000:8000"
+    environment:
+      TRIAL_DB: /data/trials.sqlite3
+      SECRET_KEY: ${SECRET_KEY:-change-me-before-sharing}
+    volumes:
+      - trial-data:/data
+    restart: unless-stopped
+
+volumes:
+  trial-data:

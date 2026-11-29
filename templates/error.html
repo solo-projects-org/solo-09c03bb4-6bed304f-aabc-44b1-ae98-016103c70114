@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · 小麦区试排序核查{% endblock %}
+{% block content %}
+<section class="panel error-panel">
+  <p class="error-code">{{ code }}</p>
+  <h1>{{ message }}</h1>
+  <a class="primary small" href="{{ url_for('index') }}">返回首页</a>
+</section>
+{% endblock %}
