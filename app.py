@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import hmac
+import io
 import os
 import re
 import secrets
@@ -11,6 +13,7 @@ from pathlib import Path
 
 from flask import (
     Flask,
+    Response,
     abort,
     flash,
     redirect,
@@ -23,7 +26,15 @@ from flask import (
 
 from analysis import analyze
 from csv_import import TrialImportError, parse_trial_csv
+from layout_import import parse_layout_csv
 from store import TrialStore, default_database_path
+from weighing import (
+    block_aggregates,
+    compute_yields,
+    missing_plots,
+    validate_net_weight,
+)
+from weighing_store import WeighingError, WeighingStore
 
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_DIR = BASE_DIR / "samples"
@@ -51,6 +62,17 @@ SAMPLES = {
     },
 }
 
+LAYOUT_SAMPLES = {
+    "plot_weighing_demo.csv": {
+        "title": "小区称重布置样例 · 2 试点 × 2 区组 × 3 品种",
+        "description": (
+            "济南、德州各 2 个区组，每个区组含济麦22、山农28、鲁原502 各 1 个小区，"
+            "共 12 个小区、实收面积均大于 0。全部称齐后可下载亩产 CSV；撤回任一小区后，"
+            "对应区组变不完整，撤到该试点最后一个完整区组时整试点从下载表撤下。"
+        ),
+    },
+}
+
 
 def create_app(database_path: str | Path | None = None, testing: bool = False) -> Flask:
     app = Flask(__name__)
@@ -63,6 +85,10 @@ def create_app(database_path: str | Path | None = None, testing: bool = False) -
     )
     store = TrialStore(database_path if database_path is not None else default_database_path())
     app.extensions["trial_store"] = store
+    weighing_store = WeighingStore(
+        database_path if database_path is not None else default_database_path()
+    )
+    app.extensions["weighing_store"] = weighing_store
 
     @app.template_filter("yield")
     def format_yield(value: Decimal) -> str:
@@ -79,6 +105,7 @@ def create_app(database_path: str | Path | None = None, testing: bool = False) -
         return {
             "csrf_token": _csrf_token,
             "samples": SAMPLES,
+            "layout_samples": LAYOUT_SAMPLES,
         }
 
     @app.before_request
@@ -224,7 +251,7 @@ def create_app(database_path: str | Path | None = None, testing: bool = False) -
 
     @app.get("/samples/<path:filename>")
     def sample_download(filename: str):
-        if filename not in SAMPLES:
+        if filename not in SAMPLES and filename not in LAYOUT_SAMPLES:
             abort(404)
         return send_from_directory(
             SAMPLE_DIR, filename, as_attachment=True, download_name=filename
@@ -250,6 +277,155 @@ def create_app(database_path: str | Path | None = None, testing: bool = False) -
             "success",
         )
         return redirect(url_for("dataset_detail", dataset_id=dataset_id))
+
+    # ------------------------------------------------------- plot weighing
+
+    @app.get("/weighing")
+    def weighing_index():
+        return render_template(
+            "weighing/index.html",
+            batches=weighing_store.list_batches(),
+        )
+
+    @app.post("/weighing/upload")
+    def weighing_upload():
+        upload_file = request.files.get("file")
+        if upload_file is None or not upload_file.filename:
+            flash("请选择要上传的布置 CSV 文件。", "error")
+            return redirect(url_for("weighing_index"))
+
+        raw = upload_file.read()
+        try:
+            layout = parse_layout_csv(raw)
+        except TrialImportError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("weighing_index"))
+
+        name = request.form.get("name", "").strip() or Path(
+            upload_file.filename
+        ).stem[:120]
+        batch_id = weighing_store.create_batch(name=name, plots=layout.plots)
+        flash(
+            f"已导入布置表：{len(layout.sites)} 个试点、{len(layout.blocks)} 个区组、"
+            f"{layout.row_count} 个小区，可开始逐小区录入净重。",
+            "success",
+        )
+        return redirect(url_for("weighing_batch", batch_id=batch_id))
+
+    @app.get("/weighing/batch/<int:batch_id>")
+    def weighing_batch(batch_id: int):
+        batch = weighing_store.load_batch(batch_id)
+        if batch is None:
+            abort(404)
+        plots = list(batch.plots)
+        aggregates = block_aggregates(plots)
+        missing = missing_plots(plots)
+        summaries = compute_yields(plots)
+        committed = weighing_store.yield_summary_rows(batch_id)
+        return render_template(
+            "weighing/batch.html",
+            batch=batch,
+            plots=plots,
+            aggregates=aggregates,
+            missing=missing,
+            summaries=summaries,
+            committed=committed,
+        )
+
+    @app.post("/weighing/batch/<int:batch_id>/plot/<int:plot_id>/weight")
+    def weighing_save(batch_id: int, plot_id: int):
+        if not weighing_store.batch_exists(batch_id):
+            abort(404)
+        plot = weighing_store.get_plot(batch_id, plot_id)
+        if plot is None:
+            flash("小区不存在或不属于当前称重批次，操作未生效。", "error")
+            return redirect(url_for("weighing_batch", batch_id=batch_id))
+
+        action = request.form.get("action", "")
+        try:
+            if action == "withdraw":
+                weighing_store.withdraw_weight(batch_id, plot_id)
+                flash(
+                    f"已撤回 {plot['site']} · 区组{plot['block']} · "
+                    f"{plot['plot_no']} 号小区（{plot['variety']}）的称重，"
+                    "汇总已同步更新。",
+                    "success",
+                )
+            else:
+                try:
+                    weight = validate_net_weight(request.form.get("net_weight", ""))
+                except ValueError as exc:
+                    flash(str(exc), "error")
+                    return redirect(url_for("weighing_batch", batch_id=batch_id))
+                weighing_store.save_weight(batch_id, plot_id, weight)
+                flash(
+                    f"已保存 {plot['site']} · 区组{plot['block']} · "
+                    f"{plot['plot_no']} 号小区（{plot['variety']}）净重 "
+                    f"{format(weight.normalize(), 'f')} 千克，汇总已同步更新。",
+                    "success",
+                )
+        except WeighingError as exc:
+            app.logger.warning("weighing save failed: %s", exc)
+            flash(f"称重保存失败，仍沿用原称重与汇总。原因：{exc}", "error")
+        return redirect(url_for("weighing_batch", batch_id=batch_id))
+
+    @app.get("/weighing/batch/<int:batch_id>/yield.csv")
+    def weighing_download(batch_id: int):
+        if not weighing_store.batch_exists(batch_id):
+            abort(404)
+        rows = weighing_store.yield_summary_rows(batch_id)
+        if not rows:
+            flash(
+                "当前还没有任何试点的区组全部称齐，暂无可下载的亩产；"
+                "请先补录缺称小区。",
+                "error",
+            )
+            return redirect(url_for("weighing_batch", batch_id=batch_id))
+
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer)
+        writer.writerow(["试点", "品种", "亩产"])
+        for row in rows:
+            writer.writerow([row["site"], row["variety"], row["yield_value"]])
+        payload = buffer.getvalue().encode("utf-8-sig")
+        filename = f"yield_summary_batch_{batch_id}.csv"
+        return Response(
+            payload,
+            mimetype="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/weighing/batch/<int:batch_id>/delete")
+    def weighing_delete(batch_id: int):
+        if not weighing_store.batch_exists(batch_id):
+            abort(404)
+        weighing_store.delete_batch(batch_id)
+        flash("称重批次及其称重与汇总已删除。", "success")
+        return redirect(url_for("weighing_index"))
+
+    @app.post("/weighing/samples/<path:filename>/load")
+    def layout_sample_load(filename: str):
+        if filename not in LAYOUT_SAMPLES:
+            abort(404)
+        path = SAMPLE_DIR / filename
+        try:
+            layout = parse_layout_csv(path.read_bytes())
+        except (OSError, TrialImportError) as exc:
+            flash(f"样例载入失败：{exc}", "error")
+            return redirect(url_for("weighing_index"))
+        batch_id = weighing_store.create_batch(
+            name=f"样例：{LAYOUT_SAMPLES[filename]['title']}",
+            plots=layout.plots,
+        )
+        flash(
+            f"已载入称重布置样例：{len(layout.sites)} 个试点、{len(layout.blocks)} "
+            f"个区组、{layout.row_count} 个小区。",
+            "success",
+        )
+        return redirect(url_for("weighing_batch", batch_id=batch_id))
 
     @app.errorhandler(400)
     def bad_request(error):

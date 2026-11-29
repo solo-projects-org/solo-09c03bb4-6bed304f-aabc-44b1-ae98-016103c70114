@@ -10,7 +10,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY analysis.py csv_import.py store.py app.py wsgi.py ./
+COPY analysis.py csv_import.py layout_import.py weighing.py weighing_store.py store.py app.py wsgi.py ./
 COPY templates ./templates
 COPY static ./static
 COPY samples ./samples

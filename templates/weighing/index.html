@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}小区称重汇总 · 小麦区试排序核查{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">试验员称重入口</p>
+    <h1>小区称重汇总<br>导出可导入排序页的亩产 CSV</h1>
+    <p class="lede">
+      上传试验布置 CSV（试点、区组、小区号、品种、实收面积）。逐小区补录、更正或撤回实收净重，
+      系统只在同一试点各品种净重全报齐的区组上汇总亩产；下载得到的
+      <code>试点,品种,亩产</code> CSV 可直接回到排序核查页上传。
+    </p>
+  </div>
+  <div class="hero-card">
+    <h2>汇总规则</h2>
+    <ol class="rules">
+      <li>小区号在<strong>整个批次内唯一</strong>；同一试点各区组品种完全相同，每种各一个小区，实收面积须大于 0。</li>
+      <li>净重为<strong>非负数</strong>，报 0 也算已称；撤回后该小区重新计入缺称。</li>
+      <li>区组内所有小区都称齐才算<strong>完整区组</strong>；亩产只用完整区组汇总。</li>
+      <li>亩产 = 完整区组总净重 ÷ 对应总面积（千克/亩），<strong>四舍五入到小数点后 3 位</strong>。</li>
+      <li>试点失去最后一个完整区组时，该试点全部亩产从下载表撤下。</li>
+    </ol>
+  </div>
+</section>
+
+<div class="columns">
+  <section class="panel">
+    <h2>上传布置 CSV</h2>
+    <form method="post" action="{{ url_for('weighing_upload') }}" enctype="multipart/form-data" class="stack">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>
+        <span>布置 CSV 文件</span>
+        <input type="file" name="file" accept=".csv,text/csv" required>
+      </label>
+      <label>
+        <span>批次名称（可选）</span>
+        <input type="text" name="name" maxlength="120" placeholder="例如 2024 年黄淮冬麦区试称重">
+      </label>
+      <p class="hint">
+        必需列：试点、区组、小区号、品种、实收面积（亩，须大于 0）。
+        小区号在批次内唯一；同一试点各区组的品种必须一致。编码支持 UTF-8 与 GB18030。
+      </p>
+      <button type="submit" class="primary">导入并开始称重</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>网页试用样例</h2>
+    <p class="hint">样例可直接载入，也可以下载后按自己的流程走一遍上传。</p>
+    <ul class="sample-list">
+      {% for filename, meta in layout_samples.items() %}
+        <li>
+          <div>
+            <strong>{{ meta.title }}</strong>
+            <p>{{ meta.description }}</p>
+            <code>{{ filename }}</code>
+          </div>
+          <div class="sample-actions">
+            <form method="post" action="{{ url_for('layout_sample_load', filename=filename) }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button type="submit" class="primary small">载入试用</button>
+            </form>
+            <a class="ghost small" href="{{ url_for('sample_download', filename=filename) }}">下载 CSV</a>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>已保存的称重批次</h2>
+    <span class="muted">{{ batches|length }} 个批次</span>
+  </div>
+  {% if batches %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>批次</th><th>小区数</th><th>已称 / 未称</th>
+          <th>进入亩产表的试点</th><th>创建时间（UTC）</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for batch in batches %}
+          <tr>
+            <td><a href="{{ url_for('weighing_batch', batch_id=batch['id']) }}">{{ batch['name'] }}</a></td>
+            <td>{{ batch['plot_total'] }}</td>
+            <td class="num">{{ batch['weighed_count'] }} / {{ batch['plot_total'] - batch['weighed_count'] }}</td>
+            <td>{{ batch['summary_sites'] }}</td>
+            <td class="mono">{{ batch['created_at'] }}</td>
+            <td class="right">
+              <a class="ghost small" href="{{ url_for('weighing_batch', batch_id=batch['id']) }}">打开</a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">还没有称重批次。上传布置 CSV 或载入上面的样例开始录入。</p>
+  {% endif %}
+</section>
+{% endblock %}

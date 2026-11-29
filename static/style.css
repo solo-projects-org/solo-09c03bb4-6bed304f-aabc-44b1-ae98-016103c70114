@@ -275,6 +275,21 @@ button:active { transform: translateY(1px); }
 .danger-zone { border-color: #edc7bf; background: #fffaf9; }
 .danger-zone h2 { font-size: 15px; color: var(--red); }
 
+.weight-form { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.weight-form input[type="text"] { width: 130px; padding: 7px 10px; }
+.row-missing { background: #fffaf0; }
+.entry-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, #fffdf8, #fbf3e0);
+}
+.entry-card p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+
 .error-panel { text-align: center; padding: 60px 24px; }
 .error-code { font-size: 14px; letter-spacing: 4px; color: var(--muted); margin: 0; }
 .error-panel h1 { margin: 8px 0 20px; font-size: 22px; }

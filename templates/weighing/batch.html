@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}{{ batch.name }} · 小区称重{% endblock %}
+
+{% block content %}
+<header class="detail-head">
+  <div>
+    <p class="eyebrow"><a href="{{ url_for('weighing_index') }}">← 返回称重批次列表</a></p>
+    <h1>{{ batch.name }}</h1>
+    <p class="muted">
+      批次 #{{ batch.id }} · {{ batch.sites|length }} 个试点 · {{ batch.plot_count }} 个小区 ·
+      已称 {{ batch.plots|selectattr('weighed')|list|length }} 个 ·
+      缺称 {{ missing|length }} 个 · 创建于 {{ batch.created_at }} UTC
+    </p>
+  </div>
+  <div class="status {% if summaries %}status-unique{% else %}status-multiple{% endif %}">
+    <span class="status-kicker">亩产下载表</span>
+    <strong>
+      {% if summaries %}{{ summaries|map(attribute='site')|unique|list|length }} 个试点可下载
+      {% else %}暂无完整区组{% endif %}
+    </strong>
+  </div>
+</header>
+
+<div class="columns">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>缺称小区</h2>
+      <span class="muted">{{ missing|length }} 个小区尚未报净重</span>
+    </div>
+    {% if missing %}
+      <table class="data-table compact">
+        <thead><tr><th>试点</th><th>区组</th><th>小区号</th><th>品种</th><th>实收面积（亩）</th></tr></thead>
+        <tbody>
+          {% for plot in missing %}
+            <tr>
+              <td>{{ plot.site }}</td>
+              <td>{{ plot.block }}</td>
+              <td class="num">{{ plot.plot_no }}</td>
+              <td>{{ plot.variety }}</td>
+              <td class="num">{{ plot.area.normalize() }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="hint">报 0 千克也算已称；只有区组内全部小区称齐，该区组才进入亩产汇总。</p>
+    {% else %}
+      <p class="ok">✓ 所有小区都已称重，全部区组完整。</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>亩产汇总（已提交状态）</h2>
+      <span class="muted">下载直接读取该汇总</span>
+    </div>
+    {% if committed %}
+      <table class="data-table compact">
+        <thead><tr><th>试点</th><th>品种</th><th>完整区组</th><th>总净重（kg）</th><th>总面积（亩）</th><th>亩产（kg/亩）</th></tr></thead>
+        <tbody>
+          {% for row in committed %}
+            <tr>
+              <td>{{ row['site'] }}</td>
+              <td>{{ row['variety'] }}</td>
+              <td class="num">{{ row['complete_blocks'] }}</td>
+              <td class="num">{{ row['total_weight'] }}</td>
+              <td class="num">{{ row['total_area'] }}</td>
+              <td class="num"><strong>{{ row['yield_value'] }}</strong></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="hint">亩产按完整区组的总净重 ÷ 总面积计算，四舍五入到小数点后 3 位。</p>
+      <p style="margin-top: 12px;">
+        <a class="primary small" href="{{ url_for('weighing_download', batch_id=batch.id) }}">下载亩产 CSV（试点,品种,亩产）</a>
+      </p>
+    {% else %}
+      <p class="empty">
+        还没有任何试点拥有完整区组，暂无可下载的亩产。
+        试点失去最后一个完整区组时，其全部亩产会从这里撤下。
+      </p>
+    {% endif %}
+  </section>
+</div>
+
+{% set ns = namespace(active_site='') %}
+{% for agg in aggregates %}
+  {% if agg.site != ns.active_site %}
+    {% if not loop.first %}</tbody></table></section>{% endif %}
+    {% set ns.active_site = agg.site %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>试点：{{ agg.site }}</h2>
+        <span class="muted">
+          {% set site_aggs = aggregates|selectattr('site', 'equalto', agg.site)|list %}
+          完整区组 {{ site_aggs|selectattr('complete')|list|length }} / {{ site_aggs|length }}
+        </span>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>区组</th><th>小区号</th><th>品种</th><th>实收面积（亩）</th>
+            <th>实收净重（千克）</th><th>状态</th><th class="right">补录 / 更正 / 撤回</th>
+          </tr>
+        </thead>
+        <tbody>
+  {% endif %}
+          {% set block_plots = plots|selectattr('site', 'equalto', agg.site)|selectattr('block', 'equalto', agg.block)|list %}
+          {% for plot in block_plots %}
+            <tr class="{{ '' if plot.weighed else 'row-missing' }}">
+              <td>
+                {% if loop.first %}
+                  {{ agg.block }}
+                  {% if agg.complete %}<span class="tag tag-active">完整</span>
+                  {% else %}<span class="tag tag-invalid">缺 {{ agg.missing_count }} 称</span>{% endif %}
+                {% endif %}
+              </td>
+              <td class="num">{{ plot.plot_no }}</td>
+              <td>{{ plot.variety }}</td>
+              <td class="num">{{ plot.area.normalize() }}</td>
+              <td class="num">
+                {% if plot.weighed %}{{ plot.net_weight.normalize() }}{% else %}<span class="muted">— 未称 —</span>{% endif %}
+              </td>
+              <td>{% if plot.weighed %}已称{% else %}<span class="warn-text">缺称</span>{% endif %}</td>
+              <td class="right">
+                <form method="post"
+                      action="{{ url_for('weighing_save', batch_id=batch.id, plot_id=plot.plot_id) }}"
+                      class="weight-form">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input type="text" name="net_weight" inputmode="decimal"
+                         placeholder="千克，可填 0"
+                         value="{{ '' if plot.net_weight is none else plot.net_weight.normalize() }}"
+                         aria-label="小区 {{ plot.plot_no }} 的实收净重（千克）">
+                  <button type="submit" name="action" value="save" class="primary small">
+                    {{ '更正' if plot.weighed else '补录' }}
+                  </button>
+                  {% if plot.weighed %}
+                    <button type="submit" name="action" value="withdraw"
+                            class="danger small"
+                            onclick="return confirm('确定撤回该小区的称重？相关区组与亩产汇总会同步更新。');">
+                      撤回
+                    </button>
+                  {% endif %}
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+  {% if loop.last %}</tbody></table></section>{% endif %}
+{% endfor %}
+
+<section class="panel danger-zone">
+  <h2>删除这个称重批次</h2>
+  <form method="post" action="{{ url_for('weighing_delete', batch_id=batch.id) }}"
+        onsubmit="return confirm('确定删除该批次的布置、全部称重与亩产汇总？此操作不可撤销。');">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button type="submit" class="danger small">删除</button>
+  </form>
+</section>
+{% endblock %}
